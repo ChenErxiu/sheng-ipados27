@@ -1,0 +1,16 @@
+name: probe
+on:
+  workflow_dispatch:
+
+jobs:
+  list:
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - run: |
+          echo "== runner =="; sw_vers
+          echo "== xcodes =="; ls -d /Applications/Xcode*.app
+          for x in /Applications/Xcode*.app; do
+            echo "-- $x"; DEVELOPER_DIR="$x/Contents/Developer" xcodebuild -version || true
+            echo -n "iphoneos SDK: "; DEVELOPER_DIR="$x/Contents/Developer" xcrun --sdk iphoneos --show-sdk-version || true
+          done
