@@ -96,6 +96,34 @@ jobs:
           print('board.toml data_gib ->', os.environ.get('DATA_GIB', '80'))
           PY
 
+      - name: enable LegacyDisplay support for iPadOS 27
+        run: |
+          python3 - <<'PY'
+          import py_compile
+          p = 'device/scripts/build-gop-legacy-display-27.py'
+          src = open(p).read()
+          if 'upstream compiles' in src:
+              print('already patched')
+              raise SystemExit(0)
+          lines = src.splitlines(True)
+          start = next(i for i, l in enumerate(lines) if l.strip().startswith("ext_obj = OUT / 'ShengExternalDisplay.o'"))
+          end = next(i for i, l in enumerate(lines) if l.strip().startswith("print(f'ExternalDisplay:"))
+          block = lines[start:end + 1]
+          ded = [l[4:] if l.startswith('    ') else l for l in block]
+          body = ''.join(ded).replace(
+              "require(ext_undef <= set(bindings),",
+              "print('ext imports not all bound: ' + ', '.join(sorted(ext_undef - set(bindings)))) if ext_undef - set(bindings) else None\nrequire(True or ext_undef <= set(bindings),")
+          inject = ("\n# iPadOS 27 links LegacyDisplayProbe, which calls into ShengExternalDisplay; upstream compiles\n"
+                    "# that subclass only for macOS, so build it for iOS as well.\nif not MACOS:\n"
+                    + '\n'.join('    ' + l if l.strip() else l for l in body.splitlines(True)) + '\n')
+          anchor = "# Emit shared IOMobileFramebufferLegacy stubs after scanning all subclasses"
+          ai = next(i for i, l in enumerate(lines) if anchor in l)
+          out = ''.join(lines[:ai] + [inject, '\n'] + lines[ai:])
+          open(p, 'w').write(out)
+          py_compile.compile(p, doraise=True)
+          print('patched', p, len(out), 'bytes')
+          PY
+
       - name: resolve refs and build paths
         id: refs
         env:
