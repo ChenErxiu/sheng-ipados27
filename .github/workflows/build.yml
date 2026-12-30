@@ -242,9 +242,21 @@ jobs:
           submodules: false
 
       - name: select Xcode
+        env:
+          OS_INPUT: ${{ inputs.os }}
         run: |
           XCODE_DEV=""
-          if [ -d "/Applications/Xcode_26.6.app/Contents/Developer" ]; then
+          if [ "$OS_INPUT" = "27" ]; then
+            # iPadOS 27 needs the iOS 27 SDK: Xcode 27.x only.
+            LATEST_27=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -n 1 || true)
+            if [ -n "$LATEST_27" ] && [ -d "$LATEST_27/Contents/Developer" ]; then
+              XCODE_DEV="$LATEST_27/Contents/Developer"
+            else
+              echo "os=27 requires Xcode 27.x; available:" >&2
+              ls -d /Applications/Xcode*.app 2>/dev/null >&2 || true
+              exit 1
+            fi
+          elif [ -d "/Applications/Xcode_26.6.app/Contents/Developer" ]; then
             XCODE_DEV="/Applications/Xcode_26.6.app/Contents/Developer"
           else
             LATEST_26=$(ls -d /Applications/Xcode_26.*.app 2>/dev/null | sort -V | tail -n 1 || true)
@@ -260,7 +272,12 @@ jobs:
           [ -n "$XCODE_DEV" ] || { echo "No usable Xcode installation found under /Applications" >&2; exit 1; }
           echo "DEVELOPER_DIR=$XCODE_DEV" >> "$GITHUB_ENV"
           DEVELOPER_DIR="$XCODE_DEV" xcodebuild -version
-          DEVELOPER_DIR="$XCODE_DEV" xcrun --sdk iphoneos --show-sdk-version
+          SDK=$(DEVELOPER_DIR="$XCODE_DEV" xcrun --sdk iphoneos --show-sdk-version)
+          echo "iphoneos SDK: $SDK"
+          case "$OS_INPUT:$SDK" in
+            27:27.*) : ;;
+            27:*) echo "os=27 but the iPhoneOS SDK is $SDK (need 27.x): wrong Xcode on this runner" >&2; exit 1 ;;
+          esac
 
       - name: tools
         run: |
