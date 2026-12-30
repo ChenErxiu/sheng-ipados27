@@ -91,9 +91,26 @@ jobs:
           m = re.search(r'(?m)^data_gib = 215$', s)
           if not m:
               raise SystemExit('board.toml: expected base data_gib = 215')
-          s = s[:m.start()] + 'data_gib = %s' % os.environ.get('DATA_GIB', '80') + s[m.end():]
+          gib = os.environ.get('DATA_GIB', '80')
+          s = s[:m.start()] + 'data_gib = %s' % gib + s[m.end():]
+          # The upstream [userdata] LBAs are the 256 GB unit's GPT (249.5 GB). This tablet reports
+          # fastboot partition-size:userdata 0x1A4C3BB000 = 112948129792 bytes = 105.19 GiB, so pin the
+          # real 128 GB GPT: first_lba 3094592 + 27575227 LBAs - 1 = last_lba 30669818 at 4096-byte blocks.
+          first, last, lba = 3094592, 30669818, 4096
+          for key, value in (('first_lba', first), ('last_lba', last), ('lba_bytes', lba)):
+              pat = r'(?m)^"' + key + r'" = \d+$'
+              mm = re.search(pat, s)
+              if not mm:
+                  raise SystemExit('board.toml: expected [userdata] %s' % key)
+              s = s[:mm.start()] + '"%s" = %d' % (key, value) + s[mm.end():]
           open(p, 'w').write(s)
-          print('board.toml data_gib ->', os.environ.get('DATA_GIB', '80'))
+          capacity = (last - first + 1) * lba
+          need = (float(gib) + 16.4 + 1.0) * 1024 ** 3
+          print('board.toml data_gib ->', gib)
+          print('board.toml userdata -> %.2f GiB (first_lba %d, last_lba %d)' % (capacity / 1024 ** 3, first, last))
+          print('Data %.1f GiB + root 16.4 GiB + 1 GiB log = %.2f GiB of %.2f GiB' % (float(gib), need / 1024 ** 3, capacity / 1024 ** 3))
+          if need > capacity:
+              raise SystemExit('Data volume does not fit this userdata partition')
           PY
 
       - name: stage the iPadOS 27 external-display stub
