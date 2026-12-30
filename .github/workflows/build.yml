@@ -264,7 +264,18 @@ jobs:
 
       - name: tools
         run: |
-          brew install dtc llvm lld cmake mtools ninja bison pkgconf rustup blacktop/tap/ipsw unifdef zstd openssl@3 glslang
+          brew_install() {
+            for i in 1 2 3 4; do
+              if brew install "$@"; then return 0; fi
+              echo "brew install $* failed (attempt $i); retrying in 20s" >&2
+              sleep 20
+            done
+            return 1
+          }
+          for pkg in dtc llvm lld cmake mtools ninja bison pkgconf rustup unifdef zstd openssl@3 glslang; do
+            brew_install "$pkg"
+          done
+          brew_install blacktop/tap/ipsw || { brew tap blacktop/tap && brew_install ipsw; }
           LLVM_PREFIX=$(brew --prefix llvm)
           LLD_PREFIX=$(brew --prefix lld)
           BISON_PREFIX=$(brew --prefix bison)
