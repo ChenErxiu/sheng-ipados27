@@ -96,27 +96,52 @@ jobs:
           print('board.toml data_gib ->', os.environ.get('DATA_GIB', '80'))
           PY
 
-      - name: enable LegacyDisplay support for iPadOS 27
+      - name: stage the iPadOS 27 external-display stub
+        run: |
+          mkdir -p ext-stub
+          cat > ext-stub/ShengExternalDisplayStub.cpp <<'CPP'
+          // iPadOS 27: the USB-C DP subclass and the ALS IOHID service exist only in the macOS profile,
+          // while LegacyDisplayProbe, ShengDp, ShengAls and BootDiagExport reference them on both targets.
+          // The iPad presents through NativeLegacyDisplay, so these hooks stay inert.
+          typedef unsigned int uint32_t;
+          typedef unsigned long long uint64_t;
+          typedef int int32_t;
+          struct IOService;
+          extern "C" IOService *sheng_external_display_allocate(void) { return 0; }
+          extern "C" void sheng_ext_display_stats(uint32_t out[12]) {
+              if (out) for (int i = 0; i < 12; ++i) out[i] = 0;
+          }
+          extern "C" int sheng_als_hid_active(void) { return 0; }
+          extern "C" void sheng_als_hid_report_lux(uint32_t mlux) { (void)mlux; }
+          extern "C" volatile int32_t native_als_hid_stats[8];
+          extern "C" volatile uint32_t native_legacy_plane_stats[28];
+          extern "C" volatile uint64_t native_legacy_video_store[8];
+          extern "C" void sheng_ext_stub_init(void) __asm__("__GLOBAL__sub_I_ShengExternalDisplay.cpp");
+          extern "C" void sheng_ext_stub_init(void) {}
+          CPP
+          sed -i '' -e 's/^          //' ext-stub/ShengExternalDisplayStub.cpp
+          head -3 ext-stub/ShengExternalDisplayStub.cpp
+
+      - name: link the iPadOS 27 external-display stub
         run: |
           python3 - <<'PY'
           import py_compile
           p = 'device/scripts/build-gop-legacy-display-27.py'
           src = open(p).read()
-          if 'upstream compiles' in src:
+          if 'inert external-display hooks' in src:
               print('already patched')
               raise SystemExit(0)
-          lines = src.splitlines(True)
-          start = next(i for i, l in enumerate(lines) if l.strip().startswith("ext_obj = OUT / 'ShengExternalDisplay.o'"))
-          end = next(i for i, l in enumerate(lines) if l.strip().startswith("print(f'ExternalDisplay:"))
-          block = lines[start:end + 1]
-          ded = [l[4:] if l.startswith('    ') else l for l in block]
-          body = ''.join(ded).replace(
-              "require(ext_undef <= set(bindings),",
-              "print('ext imports not all bound: ' + ', '.join(sorted(ext_undef - set(bindings)))) if ext_undef - set(bindings) else None\nrequire(True or ext_undef <= set(bindings),")
-          inject = ("\n# iPadOS 27 links LegacyDisplayProbe, which calls into ShengExternalDisplay; upstream compiles\n"
-                    "# that subclass only for macOS, so build it for iOS as well.\nif not MACOS:\n"
-                    + '\n'.join('    ' + l if l.strip() else l for l in body.splitlines(True)) + '\n')
+          inject = (
+              "\n# iPadOS 27: LegacyDisplayProbe, ShengDp, ShengAls and the storage archive's BootDiagExport call the\n"
+              "# macOS-only USB-C DP subclass and ALS IOHID service; the stub answers them inertly on iOS.\n"
+              "if not MACOS:\n"
+              "    compile_cpp(Path(os.environ['SHENG_EXT_STUB']), OUT / 'ShengExternalDisplayStub.o',\n"
+              "                ('-Oz', '-I', str(OUT), '-I', str(ROOT / 'drivers/GopFramebuffer'), '-I', str(KITS)))\n"
+              "    input_objects.append(OUT / 'ShengExternalDisplayStub.o')\n"
+              "    print('ExternalDisplay: iPadOS 27 inert external-display hooks')\n"
+          )
           anchor = "# Emit shared IOMobileFramebufferLegacy stubs after scanning all subclasses"
+          lines = src.splitlines(True)
           ai = next(i for i, l in enumerate(lines) if anchor in l)
           out = ''.join(lines[:ai] + [inject, '\n'] + lines[ai:])
           open(p, 'w').write(out)
@@ -418,6 +443,7 @@ jobs:
           PAGE_SIZE: ${{ steps.refs.outputs.effective_page }}
           RAM_TARGET: ${{ inputs.ram }}
           USES_SEED: ${{ steps.refs.outputs.uses_seed }}
+          SHENG_EXT_STUB: ${{ github.workspace }}/ext-stub/ShengExternalDisplayStub.cpp
         run: |
           if [ -z "$UNIXNU_LAB_PASSWORD" ]; then
             export UNIXNU_LAB_PASSWORD="password"
